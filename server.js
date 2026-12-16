@@ -208,7 +208,8 @@ function gnhOpen(res, ticket) {
   if (!GNH_SSO_ON) return send(res, 404, 'Introuvable');
   const refus = () => send(res, 403, 'Laissez-passer refusé ou expiré. Revenez dans GNH ERP et cliquez de nouveau sur « Ouvrir ».');
   const t = gnhTicket(ticket); if (!t) return refus();
-  const u = db.prepare("SELECT * FROM users WHERE login=? AND active=1 AND role='admin'").get(t.sub.trim().toLowerCase()); if (!u) return refus();
+  const admins = db.prepare("SELECT * FROM users WHERE active=1 AND role='admin'").all(); const want = t.sub.trim().toLowerCase();
+  const u = admins.find(a => a.login === want) || (admins.length === 1 ? admins[0] : null); if (!u) return refus(); // un seul administrateur : c'est lui
   db.prepare('DELETE FROM sso_used WHERE exp<?').run(now());
   try { db.prepare('INSERT INTO sso_used(jti,exp) VALUES(?,?)').run(t.jti, t.exp); } catch (e) { return refus(); } // déjà utilisé
   setSession(res, u.login, u.role);
