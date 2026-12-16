@@ -16,3 +16,7 @@ Le laissez-passer n'ouvre que le compte `admin` désigné dans GNH ERP ; les aut
 
 Variables : `GNH_SSO_APP` (code de l'appli affiché par GNH ERP) et `GNH_SSO_SECRET` (clé affichée une seule fois par GNH ERP).
 Sans ces deux variables, la porte `/sso` n'existe pas.
+
+## Variables de paie pour GNH ERP
+
+Un administrateur ou un gestionnaire qui utilise l'appli publie le récapitulatif du mois en cours et du mois précédent (mêmes règles que l'écran « Clôture »). GNH ERP le lit par `GET /api/gnh/payroll?month=AAAA-MM`, appel signé avec `GNH_SSO_SECRET` ; lecture seule.

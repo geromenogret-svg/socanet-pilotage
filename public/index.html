@@ -726,6 +726,27 @@ function pointageView(){
  return h;
 }
 function monthWeeks(){const d=parseYmd(S.week);const m=d.getMonth(),y=d.getFullYear();return S.genWeeks.filter(w=>{const e=parseYmd(addDays(w,6));return e.getMonth()===m&&e.getFullYear()===y;}).sort();}
+/* Récapitulatif mensuel publié pour GNH ERP : mêmes règles que l'écran « Clôture », pour le mois demandé. */
+function weeksOfMonth(y,m){return S.genWeeks.filter(w=>{const e=parseYmd(addDays(w,6));return e.getMonth()===m&&e.getFullYear()===y;}).sort();}
+function recapMonth(ym){
+ const y=+ym.slice(0,4),m=+ym.slice(5,7)-1;const mw=weeksOfMonth(y,m);const hh=v=>dec(v)+' h';
+ const rows=EMPS.map(e=>{const acc={total:0,c10:0,c25:0,s25:0,s50:0,nuit:0,dim:0,fer:0,recup:0,pend:0};let worked=0;
+  mw.forEach(w=>{const x=wk(e.id,w);Object.keys(acc).forEach(k=>acc[k]+=x[k]);worked+=x.days.filter(d=>d.m>0).length;});
+  const abs={};S.abs.filter(a=>a.emp===e.id).forEach(a=>{mw.forEach(w=>{for(let i=0;i<7;i++){const dd=addDays(w,i);if(dd>=a.from&&dd<=a.to)abs[a.code]=(abs[a.code]||0)+1;}});});
+  const miss=S.ivs.filter(i=>i.emp===e.id&&mw.includes(mondayOf(i.date))&&dispStatus(i)==='manquant').length;
+  const pendN=S.ivs.filter(i=>i.emp===e.id&&mw.includes(mondayOf(i.date))&&['ecart','validee_chef'].includes(i.status)).length;
+  const det=[];if(acc.c10)det.push('Compl. 10 % : '+hh(acc.c10));if(acc.c25)det.push('Compl. 25 % : '+hh(acc.c25));if(acc.nuit)det.push('Nuit : '+hh(acc.nuit));if(acc.dim)det.push('Dimanche : '+hh(acc.dim));if(acc.fer)det.push('Férié travaillé : '+hh(acc.fer));if(acc.recup)det.push('Récup. acquise : '+hh(acc.recup));
+  const ab=Object.entries(abs).map(([k,v])=>k+' '+v).join(', ');if(ab)det.push('Absences (jours) : '+ab);
+  const warn=[];if(miss)warn.push(miss+' intervention'+(miss>1?'s':'')+' non pointée'+(miss>1?'s':''));if(pendN)warn.push(pendN+' écart'+(pendN>1?'s':'')+' à arbitrer');
+  return {name:e.nom+' '+e.prenom,worked,minutes:acc.total,ot25:acc.s25,ot50:acc.s50,leave:(abs.CP||0)+(abs.CPD||0),sick:(abs.AM||0)+(abs.AT||0),absence:abs.NJ||0,ph:abs.JF||0,detail:det.join(' · '),warn:warn.join(' · ')};});
+ const from=mw[0]||'',to=mw.length?addDays(mw[mw.length-1],6):'';
+ return {label:MOIS[m]+' '+y,from,to,partial:!!to&&to>=TODAY,note:mw.length?'Semaines rattachées au mois selon leur jour de fin : du '+dlabel(from)+' au '+dlabel(to)+'.':'Aucune semaine générée pour ce mois.',rows:mw.length?rows:[]};
+}
+const RECAP_SENT={};let recapTimer=null;
+function queueRecap(){if(!USER||(USER.role!=='admin'&&USER.role!=='gest'))return;clearTimeout(recapTimer);recapTimer=setTimeout(async()=>{
+ const d=parseYmd(TODAY);const cur=TODAY.slice(0,7);const pd=new Date(d.getFullYear(),d.getMonth()-1,1);const prev=pd.getFullYear()+'-'+String(pd.getMonth()+1).padStart(2,'0');
+ for(const ym of [prev,cur]){try{const data=recapMonth(ym);const j=JSON.stringify(data);if(RECAP_SENT[ym]===j)continue;await api('/api/recap',{month:ym,data});RECAP_SENT[ym]=j;}catch(e){}}
+},4000);}
 function exportView(){
  const d=parseYmd(S.week);const mw=monthWeeks();
  const pendAll=S.ivs.filter(i=>['ecart','validee_chef'].includes(i.status)&&mw.includes(mondayOf(i.date))).length;
@@ -853,7 +874,7 @@ function computeChanges(){const ch={};let n=0;COLLS.forEach(c=>{if(!isMgrUser()&
 function applyDelta(r){
  if(r.full){COLLS.forEach(c=>{const arr=r.up[c]||[];SNAP[c]={};arr.forEach(d=>SNAP[c][d.id]=JSON.stringify(d));setColl(c,arr);});}
  else COLLS.forEach(c=>{const ups=r.up[c]||[],dels=r.del[c]||[];if(!ups.length&&!dels.length)return;const m=new Map(docsOf(c).map(d=>[d.id,d]));SNAP[c]=SNAP[c]||{};ups.forEach(d=>{m.set(d.id,d);SNAP[c][d.id]=JSON.stringify(d);});dels.forEach(id=>{m.delete(id);delete SNAP[c][id];});setColl(c,[...m.values()]);});
- VERSION=r.version;refreshEmps();
+ VERSION=r.version;refreshEmps();queueRecap();
 }
 const UIKEYS=['tab','week','pday','cmonth','ptab','pv','pmonth','tyEmp','role','who'];
 function saveUi(){try{localStorage.setItem('socanet-ui-'+USER.login,JSON.stringify(Object.fromEntries(UIKEYS.map(k=>[k,S[k]]))));}catch(e){}}

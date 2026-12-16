@@ -215,11 +215,33 @@ function gnhOpen(res, ticket) {
   return send(res, 302, '', { Location: '/' });
 }
 
+/* ---------- GNH ERP : variables de paie du mois (lecture seule, appel signé) ---------- */
+// Le récapitulatif est calculé par l'appli elle-même (mêmes règles que l'écran « Clôture ») et publié ici par un
+// administrateur ou un gestionnaire à chaque utilisation ; GNH ERP le lit avec la clé partagée, sans session.
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+function gnhSigned(req, pathq) {
+  const m = /^GNH (\d{10,16})\.([A-Za-z0-9_-]+)$/.exec(String(req.headers.authorization || '')); if (!GNH_SSO_ON || !m) return false;
+  if (Math.abs(Date.now() - +m[1]) > 60000) return false;
+  const want = crypto.createHmac('sha256', GNH_SSO_SECRET).update(m[1] + '\n' + pathq).digest(); const got = Buffer.from(m[2], 'base64url');
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+function gnhPayroll(req, res, url) {
+  if (!GNH_SSO_ON) return send(res, 404, { error: 'Introuvable' });
+  const month = url.searchParams.get('month') || '';
+  if (!gnhSigned(req, '/api/gnh/payroll?month=' + month)) return send(res, 401, { error: 'Signature refusée' });
+  if (!MONTH_RE.test(month)) return send(res, 400, { error: 'Mois invalide' });
+  const raw = getMeta('recap:' + month);
+  if (!raw) return send(res, 409, { error: 'Récapitulatif de ce mois pas encore publié : ouvrez Socanet Pilot en administrateur.' });
+  const r = JSON.parse(raw);
+  return send(res, 200, { ...r.data, month, pdf: false, asOf: r.at });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
   try {
     if (req.method === 'GET' && p === '/sso') return gnhOpen(res, url.searchParams.get('t'));
     if (!p.startsWith('/api/')) return serveStatic(req, res, p);
+    if (req.method === 'GET' && p === '/api/gnh/payroll') return gnhPayroll(req, res, url);
     if (req.method === 'GET' && p === '/api/health') return send(res, 200, { ok: true, version: getVersion() });
     const hasAdmin = !!db.prepare("SELECT 1 FROM users WHERE role='admin' AND hash IS NOT NULL").get();
     if (p === '/api/setup' && req.method === 'POST') {
@@ -255,6 +277,14 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req); const since = +b.since || 0;
       applySync(u, b.changes || {});
       return send(res, 200, stateFor(u, since));
+    }
+    if (p === '/api/recap' && req.method === 'POST') {
+      if (u.role !== 'admin' && u.role !== 'gest') return send(res, 403, { error: 'Non autorisé' });
+      const b = await readBody(req); const month = String(b.month || '');
+      if (!MONTH_RE.test(month) || !b.data || !Array.isArray(b.data.rows) || b.data.rows.length > 500) return send(res, 400, { error: 'Récapitulatif invalide' });
+      const json = JSON.stringify({ at: todayMQ(), by: u.login, data: b.data }); if (json.length > 3e5) return send(res, 413, { error: 'Récapitulatif trop gros' });
+      setMeta('recap:' + month, json);
+      return send(res, 200, { ok: true });
     }
     if (p === '/api/password' && req.method === 'POST') {
       const b = await readBody(req); if (!checkSecret(u, String(b.old || ''))) return send(res, 403, { error: 'Mot de passe actuel incorrect' });
