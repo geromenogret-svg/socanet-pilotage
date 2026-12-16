@@ -186,9 +186,39 @@ function serveStatic(req, res, p) {
   fs.createReadStream(file).pipe(res);
 }
 
+/* ---------- GNH ERP : laissez-passer du dirigeant ---------- */
+// GNH ERP (porte d'entrée du groupe) envoie le dirigeant sur /sso?t=<laissez-passer> : signé avec la clé partagée,
+// valable 30 s, pour cette appli seulement et une seule fois. Il n'ouvre que le compte administrateur désigné.
+// Sans GNH_SSO_APP et GNH_SSO_SECRET (32 caractères minimum), cette porte n'existe pas.
+const GNH_SSO_APP = process.env.GNH_SSO_APP || '';
+const GNH_SSO_SECRET = process.env.GNH_SSO_SECRET || '';
+const GNH_SSO_ON = !!GNH_SSO_APP && GNH_SSO_SECRET.length >= 32;
+db.exec('CREATE TABLE IF NOT EXISTS sso_used(jti TEXT PRIMARY KEY, exp INTEGER NOT NULL)');
+function gnhTicket(ticket) {
+  const [body, sig, extra] = String(ticket || '').split('.');
+  if (!body || !sig || extra !== undefined) return null;
+  const want = crypto.createHmac('sha256', GNH_SSO_SECRET).update(body).digest(); const got = Buffer.from(sig, 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  let t; try { t = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch (e) { return null; }
+  if (!t || t.iss !== 'gnh-erp' || t.aud !== GNH_SSO_APP || typeof t.sub !== 'string' || typeof t.jti !== 'string') return null;
+  if (!(t.exp > now()) || !(t.iat <= now() + 5000) || t.exp - t.iat > 60000) return null;
+  return t;
+}
+function gnhOpen(res, ticket) {
+  if (!GNH_SSO_ON) return send(res, 404, 'Introuvable');
+  const refus = () => send(res, 403, 'Laissez-passer refusé ou expiré. Revenez dans GNH ERP et cliquez de nouveau sur « Ouvrir ».');
+  const t = gnhTicket(ticket); if (!t) return refus();
+  const u = db.prepare("SELECT * FROM users WHERE login=? AND active=1 AND role='admin'").get(t.sub.trim().toLowerCase()); if (!u) return refus();
+  db.prepare('DELETE FROM sso_used WHERE exp<?').run(now());
+  try { db.prepare('INSERT INTO sso_used(jti,exp) VALUES(?,?)').run(t.jti, t.exp); } catch (e) { return refus(); } // déjà utilisé
+  setSession(res, u.login, u.role);
+  return send(res, 302, '', { Location: '/' });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
   try {
+    if (req.method === 'GET' && p === '/sso') return gnhOpen(res, url.searchParams.get('t'));
     if (!p.startsWith('/api/')) return serveStatic(req, res, p);
     if (req.method === 'GET' && p === '/api/health') return send(res, 200, { ok: true, version: getVersion() });
     const hasAdmin = !!db.prepare("SELECT 1 FROM users WHERE role='admin' AND hash IS NOT NULL").get();
