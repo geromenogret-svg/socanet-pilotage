@@ -12,7 +12,7 @@ Variables : `PORT` (3000), `DATA_DIR`, `BACKUP_DIR`, `SETUP_TOKEN` (création du
 
 GNH ERP (porte d'entrée du groupe, dépôt `gnh-erp`) ouvre cette appli au dirigeant sans mot de passe : il l'envoie sur
 `/sso?t=<laissez-passer>`, signé avec une clé partagée, valable 30 secondes, pour cette appli seulement et une seule fois.
-Le laissez-passer n'ouvre qu'un compte `admin` : celui désigné dans GNH ERP, ou l'unique administrateur s'il n'y en a qu'un ; les autres comptes gardent leur connexion habituelle.
+Le laissez-passer n'ouvre que le compte `admin` désigné dans GNH ERP ; les autres comptes gardent leur connexion habituelle.
 
 Variables : `GNH_SSO_APP` (code de l'appli affiché par GNH ERP) et `GNH_SSO_SECRET` (clé affichée une seule fois par GNH ERP).
 Sans ces deux variables, la porte `/sso` n'existe pas.
